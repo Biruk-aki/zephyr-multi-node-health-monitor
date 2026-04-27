@@ -8,6 +8,14 @@
 	};
 };
 
+&pinctrl {
+	i2c0_default: i2c0_default {
+		group1 {
+			bias-pull-up;
+		};
+	};
+};
+
 &adc {
 	#address-cells = <1>;
 	#size-cells = <0>;
