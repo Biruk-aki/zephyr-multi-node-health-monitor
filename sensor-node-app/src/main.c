@@ -155,6 +155,11 @@ void heart_rate_routine(void *, void *, void *)
 	}
 }
 
+int sensor_node_i2c_write_requested_cb(struct i2c_target_config *config)
+{
+	return 0;
+}
+
 int sensor_node_i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
 {
     switch(val)
@@ -170,6 +175,7 @@ int sensor_node_i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val
             break;
         case 0xFF:
             sensor_mode = 0xFF;
+            break;
         default:
             sensor_mode = 0;
             break;
@@ -218,6 +224,7 @@ int sensor_node_i2c_stop_cb(struct i2c_target_config *cfg)
 }
 
 static struct i2c_target_callbacks sensor_node_i2c_callbacks = {
+    .write_requested = sensor_node_i2c_write_requested_cb,
     .write_received = sensor_node_i2c_write_received_cb,
     .read_requested = sensor_node_i2c_read_requested_cb,
     .read_processed = sensor_node_i2c_read_processed_cb,
@@ -239,6 +246,8 @@ void i2c_routine(void *, void *, void *)
         printk("Failed to register target (%d)\n", err);
         return;
     }
+
+    while(1) k_sleep(K_FOREVER);
 }
 
 #define HR_STACK_SIZE 500
