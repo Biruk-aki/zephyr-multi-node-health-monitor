@@ -202,7 +202,7 @@ int sensor_node_i2c_read_requested_cb(struct i2c_target_config *cfg, uint8_t *va
 
     buffer_index = ATOMIC_INIT(0);
     
-    atomic_val_t data = atomic_get(&sens_reading.heart_rate);
+   atomic_val_t data = atomic_get((atomic_t *)((uint8_t *)&sens_reading + sensor_mode));
 
     memcpy(&i2c_sensor_data_buff[sensor_mode], &data, sizeof(atomic_val_t));
 
