@@ -1,28 +1,21 @@
 / {
-<<<<<<< HEAD
-    chosen {
-        zephyr,console = &cdc_acm_uart0;
-    };
-
-=======
->>>>>>> 5d66c6185e05f4bd6d94f1147220a8901dcf8702
     zephyr,user {
         io-channels = <&adc 0>;
     };
 };
 
 &pinctrl {
-    /* i2c0 — GP4/GP5 — BME680  */
     i2c0_default: i2c0_default {
         group1 {
+            /* added pinmux */
             pinmux = <I2C0_SDA_P4>, <I2C0_SCL_P5>;
             input-enable;
             input-schmitt-enable;
-            bias-pull-up;
+            bias-pull-up; /* Ahyar's original */
         };
     };
 
-    /* i2c1 — GP2/GP3 — base node communication */
+    /*added i2c1 pinctrl for BME680 sensor on GP2/GP3 */
     i2c1_default: i2c1_default {
         group1 {
             pinmux = <I2C1_SDA_P2>, <I2C1_SCL_P3>;
@@ -36,7 +29,6 @@
 &adc {
     #address-cells = <1>;
     #size-cells = <0>;
-
     channel@0 {
         reg = <0>;
         zephyr,gain = "ADC_GAIN_1";
@@ -46,6 +38,7 @@
     };
 };
 
+/* added i2c0 node - enables I2C target bus for base node communication */
 &i2c0 {
     status = "okay";
     pinctrl-0 = <&i2c0_default>;
@@ -53,17 +46,10 @@
     clock-frequency = <100000>;
 };
 
+/* added i2c1 node - BME680 sensor bus */
 &i2c1 {
     status = "okay";
     pinctrl-0 = <&i2c1_default>;
     pinctrl-names = "default";
+    clock-frequency = <100000>;
 };
-<<<<<<< HEAD
-
-&zephyr_udc0 {
-    cdc_acm_uart0: cdc_acm_uart0 {
-        compatible = "zephyr,cdc-acm-uart";
-    };
-};
-=======
->>>>>>> 5d66c6185e05f4bd6d94f1147220a8901dcf8702

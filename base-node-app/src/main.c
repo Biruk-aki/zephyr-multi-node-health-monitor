@@ -1,5 +1,5 @@
 #include <zephyr/kernel.h>
-#include <zephyr/drivers/uart.h> // for input
+#include <zephyr/drivers/uart.h> // fro terminal output
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/sys/printk.h>
 #include <stdint.h>  //for uint32_t
@@ -61,9 +61,27 @@ int main(void)
 
 		printk("Heart rate: %d BPM\n", sensor_data);
 
-		k_sleep(K_MSEC(1000));
-	}
+		/*  read temperature from BME680 via sensor node */
+        uint8_t temp_cmd = CMD_TEMPERATURE;
+        uint32_t temp_data = 0;
+        err = i2c_write_read(i2c_dev, SENSOR_NODE_DEV_ADDR, &temp_cmd, sizeof(uint8_t), &temp_data, sizeof(temp_data));
+        if (err < 0)
+        {
+            printk("Cannot retrieve temperature data (%d)\n", err);
+        }
+        else
+        {
+            printk("Temperature: %d.%02d C\n", temp_data / 100, temp_data % 100);
+        }
 
+        k_sleep(K_MSEC(1000));
+    }
+
+    return 0;
+}
+
+
+	/*
 	//sensor menu 
 	printk("\n=== Health Monitor Base Node ===\n");
 
@@ -77,7 +95,7 @@ int main(void)
         while (uart_poll_in(uart_dev, &c) != 0) {
             k_sleep(K_MSEC(10));
         }
-/* flush LF */
+
         uint8_t flush;
         while (uart_poll_in(uart_dev, &flush) == 0) {}
         printk("%c\n", c);
@@ -124,4 +142,4 @@ int main(void)
     }
 
     return 0;
-}
+} */
