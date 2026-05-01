@@ -1,8 +1,11 @@
 / {
+<<<<<<< HEAD
     chosen {
         zephyr,console = &cdc_acm_uart0;
     };
 
+=======
+>>>>>>> 5d66c6185e05f4bd6d94f1147220a8901dcf8702
     zephyr,user {
         io-channels = <&adc 0>;
     };
@@ -55,9 +58,12 @@
     pinctrl-0 = <&i2c1_default>;
     pinctrl-names = "default";
 };
+<<<<<<< HEAD
 
 &zephyr_udc0 {
     cdc_acm_uart0: cdc_acm_uart0 {
         compatible = "zephyr,cdc-acm-uart";
     };
 };
+=======
+>>>>>>> 5d66c6185e05f4bd6d94f1147220a8901dcf8702
