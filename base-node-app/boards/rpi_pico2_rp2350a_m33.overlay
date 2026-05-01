@@ -1,19 +1,29 @@
 / {
-	chosen {
-		zephyr,console = &cdc_acm_uart0;
-	};
+    chosen {
+        zephyr,console = &cdc_acm_uart0;
+    };
 };
 
 &pinctrl {
-	i2c0_default: i2c0_default {
-		group1 {
-			bias-pull-up;
-		};
-	};
+    i2c0_default: i2c0_default {
+        group1 {
+            pinmux = <I2C0_SDA_P4>, <I2C0_SCL_P5>;
+            input-enable;
+            input-schmitt-enable;
+            bias-pull-up;
+        };
+    };
+};
+
+&i2c0 {
+    status = "okay";
+    pinctrl-0 = <&i2c0_default>;
+    pinctrl-names = "default";
+    clock-frequency = <100000>;
 };
 
 &zephyr_udc0 {
-	cdc_acm_uart0: cdc_acm_uart0 {
-		compatible = "zephyr,cdc-acm-uart";
-	};
+    cdc_acm_uart0: cdc_acm_uart0 {
+        compatible = "zephyr,cdc-acm-uart";
+    };
 };

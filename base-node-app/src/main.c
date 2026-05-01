@@ -1,7 +1,14 @@
 #include <zephyr/kernel.h>
-
+#include <zephyr/drivers/uart.h> // for input
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/sys/printk.h>
+#include <stdint.h>  //for uint32_t
+
+ //sensor command definitions 
+#define SENSOR_NODE_ADDR  0x60
+#define CMD_HEART_RATE    0x01
+#define CMD_BLOOD_OXYGEN  0x02
+#define CMD_TEMPERATURE   0x03
 
 static const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
 
@@ -10,6 +17,17 @@ int main(void)
 	int err;
 	uint8_t id;
 
+	/*added uart device and DTR wait so output is visible on terminal */
+    const struct device *uart_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+    uint32_t dtr = 0;
+    uint8_t c = 0;
+
+	while (!dtr) {
+        uart_line_ctrl_get(uart_dev, UART_LINE_CTRL_DTR, &dtr);
+        k_sleep(K_MSEC(100));
+    }
+
+	uart_irq_rx_enable(uart_dev);
 	k_sleep(K_MSEC(500));
 
 	if (!device_is_ready(i2c_dev))
@@ -27,5 +45,64 @@ int main(void)
 
 	printk("Device ID: %d\n", id);
 
-	return 0;
+	//sensor menu 
+	printk("\n=== Health Monitor Base Node ===\n");
+
+    while (1) {
+        printk("\nSelect sensor:\n");
+        printk("  1 = Heart Rate\n");
+        printk("  2 = SpO2\n");
+        printk("  3 = Temperature\n");
+        printk("Enter choice: ");
+
+        while (uart_poll_in(uart_dev, &c) != 0) {
+            k_sleep(K_MSEC(10));
+        }
+/* flush LF */
+        uint8_t flush;
+        while (uart_poll_in(uart_dev, &flush) == 0) {}
+        printk("%c\n", c);
+
+        uint8_t cmd;
+        switch (c) {
+            case '1': cmd = CMD_HEART_RATE;   break;
+            case '2': cmd = CMD_BLOOD_OXYGEN; break;
+            case '3': cmd = CMD_TEMPERATURE;  break;
+            default:
+                printk("Invalid. Press 1, 2 or 3.\n");
+                continue;
+        }
+
+        printk("Polling... press any key to return to menu\n\n");
+
+        while (1) {
+            uint8_t raw[4] = {0};
+            uint8_t cmd_byte = cmd;
+
+            if (i2c_write_read(i2c_dev, SENSOR_NODE_ADDR, &cmd_byte, 1, raw, 4) < 0) {
+                printk("ERROR: Failed to read sensor\n");
+            } else {
+                uint32_t value = (uint32_t)raw[0]         |
+                                ((uint32_t)raw[1] << 8)   |
+                                ((uint32_t)raw[2] << 16)  |
+                                ((uint32_t)raw[3] << 24);
+
+                if (cmd == CMD_TEMPERATURE) {
+                    printk("Temperature: %d.%02d C\n", value / 100, value % 100);
+                } else if (cmd == CMD_HEART_RATE) {
+                    printk("Heart Rate: %d BPM\n", value);
+                } else {
+                    printk("SpO2: %d%%\n", value);
+                }
+            }
+
+            k_msleep(1000);
+
+            if (uart_poll_in(uart_dev, &c) == 0) {
+                break;
+            }
+        }
+    }
+
+    return 0;
 }
