@@ -227,6 +227,7 @@ static struct i2c_target_callbacks sensor_node_i2c_callbacks = {
 void i2c_routine(void *, void *, void *)
 {
     int err;
+    //changed to i2c1 to avoid conflict with BME680 sensor on i2c0
     const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c1));
     static struct i2c_target_config i2c_cfg = {
         .address = 0x60,
@@ -246,6 +247,8 @@ void i2c_routine(void *, void *, void *)
     }
 
     printk("I2C target registered at 0x60\n");
+
+    while(1) k_sleep(K_FOREVER);
 }
 
 /* BME680 temperature sensor thread */

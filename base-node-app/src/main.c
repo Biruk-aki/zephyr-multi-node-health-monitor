@@ -10,6 +10,8 @@ int main(void)
 	int err;
 	uint8_t id;
 
+	k_sleep(K_MSEC(500));
+
 	if (!device_is_ready(i2c_dev))
 	{
 		printk("Device not ready\n");
