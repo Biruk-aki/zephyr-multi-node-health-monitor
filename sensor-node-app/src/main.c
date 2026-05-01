@@ -7,8 +7,8 @@
 
 #include <stddef.h>
 
-BUILD_ASSERT(DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_console), zephyr_cdc_acm_uart),
-	     "Console device is not ACM CDC UART device");
+// BUILD_ASSERT(DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_console), zephyr_cdc_acm_uart),
+// 	     "Console device is not ACM CDC UART device");
 
 #if !DT_NODE_EXISTS(DT_PATH(zephyr_user)) || !DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
     #error "No suitable devicetree overlay specified"
@@ -25,24 +25,28 @@ static const struct adc_dt_spec adc_channels[] = {
 			     DT_SPEC_AND_COMMA_FOR_INPUTS)
 };
 
-K_MUTEX_DEFINE(sensor_mtx);
-
 struct sensor_reading {
-    struct k_mutex sensor_mtx;
-    uint32_t heart_rate;
-    uint32_t blood_oxygen;
-    uint32_t temperature;
+    // struct k_mutex sensor_mtx;
+    atomic_t heart_rate;
+    atomic_t blood_oxygen;
+    atomic_t temperature;
 };
 
-#define SENS_HR_OFFSET offsetof(struct sensor_reading, heart_rate)
-#define SENS_BO_OFFSET offsetof(struct sensor_reading, blood_oxygen)
-#define SENS_T_OFFSET offsetof(struct sensor_reading, temperature)
+#define SENSOR_HR_OFFSET offsetof(struct sensor_reading, heart_rate)
+#define SENSOR_BO_OFFSET offsetof(struct sensor_reading, blood_oxygen)
+#define SENSOR_T_OFFSET offsetof(struct sensor_reading, temperature)
 
 #define SENS_BUFFER_SIZE(sensor) sizeof(uint32_t)
 
-static struct sensor_reading sens_reading;
+static struct sensor_reading sens_reading = {
+    .heart_rate = ATOMIC_INIT(0),
+    .blood_oxygen = ATOMIC_INIT(0),
+    .temperature = ATOMIC_INIT(0)
+};
 static uint8_t sensor_mode;
 static atomic_t buffer_index;
+
+static uint8_t i2c_sensor_data_buff[sizeof(struct sensor_reading)];
 
 bool heartbeatDetected(uint32_t raw_val)
 {
@@ -83,21 +87,23 @@ void heart_rate_routine(void *, void *, void *)
     uint32_t beat_ms = 0;
 
     int err;
-    uint32_t buf;
+    uint16_t buf;
     struct adc_sequence sequence = {
         .buffer = &buf,
         .buffer_size = sizeof(buf),
     };
 
-    const struct device *const dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
-	uint32_t dtr = 0;
+    // k_sleep(K_MSEC(200));
 
-	/* Poll if the DTR flag was set */
-	while (!dtr) {
-		uart_line_ctrl_get(dev, UART_LINE_CTRL_DTR, &dtr);
-		/* Give CPU resources to low priority threads. */
-		k_sleep(K_MSEC(100));
-	}
+    // const struct device *const dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+	// uint32_t dtr = 0;
+
+	// /* Poll if the DTR flag was set */
+	// while (!dtr) {
+	// 	uart_line_ctrl_get(dev, UART_LINE_CTRL_DTR, &dtr);
+	// 	/* Give CPU resources to low priority threads. */
+	// 	k_sleep(K_MSEC(100));
+	// }
 
     for (size_t i = 0; i < ARRAY_SIZE(adc_channels); ++i)
     {
@@ -113,14 +119,14 @@ void heart_rate_routine(void *, void *, void *)
             printk("Could not setup channel #%d (%d)\n", i, err);
             return;
         }
+
+        adc_sequence_init_dt(&adc_channels[i], &sequence);
     }
 
 	while (1) {
 		for (size_t i = 0; i < ARRAY_SIZE(adc_channels); ++i)
         {
             int32_t val, heartRateBpm;
-
-            adc_sequence_init_dt(&adc_channels[i], &sequence);
 
             err = adc_read_dt(&adc_channels[i], &sequence);
             if (err < 0)
@@ -145,7 +151,7 @@ void heart_rate_routine(void *, void *, void *)
                 heartRateBpm = 60000/beat_ms;
 
                 printk("Heart rate: %d BPM\n", heartRateBpm);
-                sens_reading.heart_rate = heartRateBpm;
+                atomic_set(&sens_reading.heart_rate, heartRateBpm);
                 beat_ms = 0;
             }
         }
@@ -165,13 +171,13 @@ int sensor_node_i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val
     switch(val)
     {
         case 0x01:
-            sensor_mode = SENS_HR_OFFSET;
+            sensor_mode = SENSOR_HR_OFFSET;
             break;
         case 0x02:
-            sensor_mode = SENS_HR_OFFSET;
+            sensor_mode = SENSOR_BO_OFFSET;
             break;
         case 0x03:
-            sensor_mode = SENS_HR_OFFSET;
+            sensor_mode = SENSOR_T_OFFSET;
             break;
         case 0xFF:
             sensor_mode = 0xFF;
@@ -188,12 +194,18 @@ int sensor_node_i2c_read_requested_cb(struct i2c_target_config *cfg, uint8_t *va
 {
     if (sensor_mode == 0xFF)
     {
-        *val = 0xEE;
+        *val = 0x07;
         return 0;
     }
+
     buffer_index = ATOMIC_INIT(0);
-    uint8_t *data = (uint8_t *) &sens_reading;
-    *val = data[sensor_mode];
+    
+    atomic_val_t data = atomic_get(&sens_reading.heart_rate);
+
+    memcpy(&i2c_sensor_data_buff[sensor_mode], &data, sizeof(atomic_val_t));
+
+    *val = i2c_sensor_data_buff[sensor_mode];
+    // printk("%ld: val: %d\n", sensor_mode + atomic_get(&buffer_index), *val);
 
     return 0;
 }
@@ -209,16 +221,15 @@ int sensor_node_i2c_read_processed_cb(struct i2c_target_config *cfg, uint8_t *va
     }
     else
     {
-        uint8_t *data = (uint8_t *) &sens_reading;
-        *val = data[sensor_mode + buffer_index];
-    }   
-
+        *val = i2c_sensor_data_buff[sensor_mode + atomic_get(&buffer_index)];
+    }
+    // printk("%ld: val: %d\n", sensor_mode + atomic_get(&buffer_index), *val);
     return 0;
 }
 
 int sensor_node_i2c_stop_cb(struct i2c_target_config *cfg)
 {
-    buffer_index = ATOMIC_INIT(0);
+    atomic_set(&buffer_index, 0);
 
     return 0;
 }
