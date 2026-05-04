@@ -1,19 +1,25 @@
 #include <zephyr/kernel.h>
-
+#include <zephyr/sys/printk.h>
 #include <zephyr/drivers/adc.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/uart.h>
-#include <zephyr/sys/printk.h>
-#include "bme680.h"
-
 #include <stddef.h>
 
-// BUILD_ASSERT(DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_console), zephyr_cdc_acm_uart),
-// 	     "Console device is not ACM CDC UART device");
+// PRE-PROCESSING SECTION
 
 #if !DT_NODE_EXISTS(DT_PATH(zephyr_user)) || !DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
     #error "No suitable devicetree overlay specified"
 #endif
+
+struct sensor_reading {
+    uint32_t heart_rate;
+    uint32_t blood_oxygen;
+    uint32_t temperature;
+};
+
+#define HR_STACK_SIZE 500
+#define SENSOR_THREAD_PRIO 5
+#define I2C_THREAD_PRIO 5
 
 #define DT_SPEC_AND_COMMA_FOR_INPUTS(node_id, prop, idx) \
     COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node_id, prop, idx, input), \
@@ -21,37 +27,108 @@
 
 #define SAMPLING_DELAY_MS 60
 
-static const struct adc_dt_spec adc_channels[] = {
-	DT_FOREACH_PROP_ELEM(DT_PATH(zephyr_user), io_channels,
-			     DT_SPEC_AND_COMMA_FOR_INPUTS)
-};
-
-struct sensor_reading {
-    // struct k_mutex sensor_mtx;
-    atomic_t heart_rate;
-    atomic_t blood_oxygen;
-    atomic_t temperature;
-};
-
 #define SENSOR_HR_OFFSET offsetof(struct sensor_reading, heart_rate)
 #define SENSOR_BO_OFFSET offsetof(struct sensor_reading, blood_oxygen)
 #define SENSOR_T_OFFSET offsetof(struct sensor_reading, temperature)
 
 #define SENS_BUFFER_SIZE(sensor) sizeof(uint32_t)
 
-static struct sensor_reading sens_reading = {
-    .heart_rate = ATOMIC_INIT(0),
-    .blood_oxygen = ATOMIC_INIT(0),
-    .temperature = ATOMIC_INIT(0)
+// GLOBAL VARIABLES SECTION
+
+static const struct adc_dt_spec adc_channels[] = {
+	DT_FOREACH_PROP_ELEM(DT_PATH(zephyr_user), io_channels,
+			     DT_SPEC_AND_COMMA_FOR_INPUTS)
 };
+
+static struct sensor_reading sensor_data;
+
 static uint8_t sensor_mode;
-static atomic_t buffer_index;
-/* BME680 calibration data */
-static struct bme680_calib bme680_calib_data;
+static size_t buffer_index;
 
 static uint8_t i2c_sensor_data_buff[sizeof(struct sensor_reading)];
 
-bool heartbeatDetected(uint32_t raw_val)
+static struct k_spinlock sensor_lock;
+
+// I2C CALLBACK FUNCTIONS SECTION
+
+int i2c_write_requested_cb(struct i2c_target_config *config)
+{
+	return 0;
+}
+
+int i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
+{
+    switch(val)
+    {
+        case 0x00:
+            sensor_mode = 0;
+            break;
+        case 0x01:
+            sensor_mode = SENSOR_HR_OFFSET;
+            break;
+        case 0x02:
+            sensor_mode = SENSOR_BO_OFFSET;
+            break;
+        case 0x03:
+            sensor_mode = SENSOR_T_OFFSET;
+            break;
+        case 0xFF:
+            sensor_mode = 0xFF;
+            break;
+        default:
+            break;
+    }
+
+    return 0;
+}
+
+int i2c_read_requested_cb(struct i2c_target_config *cfg, uint8_t *val)
+{
+    if (sensor_mode == 0xFF)
+    {
+        *val = 0x07;
+    }
+    else
+    {
+        buffer_index = sensor_mode;
+    
+        k_spinlock_key_t key = k_spin_lock(&sensor_lock);
+        memcpy(&i2c_sensor_data_buff[buffer_index], ((uint8_t *)&sensor_data) + buffer_index, buffer_index == 0 ? sizeof(struct sensor_reading) : sizeof(uint32_t));
+        k_spin_unlock(&sensor_lock, key);
+
+        *val = i2c_sensor_data_buff[buffer_index];
+    }
+
+    return 0;
+}
+
+int i2c_read_processed_cb(struct i2c_target_config *cfg, uint8_t *val)
+{
+    buffer_index++;
+    size_t buffer_max = sensor_mode ? SENS_BUFFER_SIZE(sensor_mode) : sizeof(struct sensor_reading);
+
+    if (buffer_index >= buffer_max)
+    {
+        *val = 0xFF;
+    }
+    else
+    {
+        *val = i2c_sensor_data_buff[buffer_index];
+    }
+
+    return 0;
+}
+
+int i2c_stop_cb(struct i2c_target_config *cfg)
+{
+    buffer_index = 0;
+
+    return 0;
+}
+
+// HEART RATE FUNCTIONS SECTION
+
+bool heart_beat_detected(uint32_t raw_val)
 {
     static uint32_t max_val;
     static bool is_peak = false;
@@ -85,6 +162,16 @@ bool heartbeatDetected(uint32_t raw_val)
     return result;
 }
 
+// BLOOD OXYGEN FUNCTIONS SECTION
+
+/* code here */
+
+// TEMPERATURE FUNCTIONS SECTION
+
+/* code here */
+
+// ROUTINES SECTION
+
 void heart_rate_routine(void *, void *, void *)
 {
     uint32_t beat_ms = 0;
@@ -95,18 +182,6 @@ void heart_rate_routine(void *, void *, void *)
         .buffer = &buf,
         .buffer_size = sizeof(buf),
     };
-
-    // k_sleep(K_MSEC(200));
-
-    // const struct device *const dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
-	// uint32_t dtr = 0;
-
-	// /* Poll if the DTR flag was set */
-	// while (!dtr) {
-	// 	uart_line_ctrl_get(dev, UART_LINE_CTRL_DTR, &dtr);
-	// 	/* Give CPU resources to low priority threads. */
-	// 	k_sleep(K_MSEC(100));
-	// }
 
     for (size_t i = 0; i < ARRAY_SIZE(adc_channels); ++i)
     {
@@ -129,7 +204,7 @@ void heart_rate_routine(void *, void *, void *)
 	while (1) {
 		for (size_t i = 0; i < ARRAY_SIZE(adc_channels); ++i)
         {
-            int32_t val, heartRateBpm;
+            int32_t val;
 
             err = adc_read_dt(&adc_channels[i], &sequence);
             if (err < 0)
@@ -142,19 +217,21 @@ void heart_rate_routine(void *, void *, void *)
 			 * If using differential mode, the 16 bit value
 			 * in the ADC sample buffer should be a signed 2's
 			 * complement value.
-			         */
+			 */
             if (adc_channels[i].channel_cfg.differential) {
 				val = (int32_t)((int16_t)buf);
 			} else {
 				val = (int32_t)buf;
 			}
   
-			if (heartbeatDetected(val))
+			if (heart_beat_detected(val))
             {
-                heartRateBpm = 60000/beat_ms;
+                // heartRateBpm = 60000/beat_ms;
 
-                printk("Heart rate: %d BPM\n", heartRateBpm);
-                atomic_set(&sens_reading.heart_rate, heartRateBpm);
+                // printk("Heart rate: %d BPM\n", heartRateBpm);
+                k_spinlock_key_t key = k_spin_lock(&sensor_lock);
+                sensor_data.heart_rate = 60000/beat_ms;
+                k_spin_unlock(&sensor_lock, key);
                 beat_ms = 0;
             }
         }
@@ -163,98 +240,24 @@ void heart_rate_routine(void *, void *, void *)
         beat_ms += SAMPLING_DELAY_MS;
 	}
 }
-int sensor_node_i2c_write_requested_cb(struct i2c_target_config *config)
-{
-    return 0;
-}
-
-int sensor_node_i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
-{
-    switch(val)
-    {
-        case 0x01:
-            sensor_mode = SENSOR_HR_OFFSET;
-            break;
-        case 0x02:
-            sensor_mode = SENSOR_BO_OFFSET;
-            break;
-        case 0x03:
-            sensor_mode = SENSOR_T_OFFSET;
-            break;
-        case 0xFF:
-            sensor_mode = 0xFF;
-            break;
-        default:
-            sensor_mode = 0;
-            break;
-    }
-
-    return 0;
-}
-
-int sensor_node_i2c_read_requested_cb(struct i2c_target_config *cfg, uint8_t *val)
-{
-    if (sensor_mode == 0xFF)
-    {
-        *val = 0x07;
-        return 0;
-    }
-
-    buffer_index = ATOMIC_INIT(0);
-    
-   atomic_val_t data = atomic_get((atomic_t *)((uint8_t *)&sens_reading + sensor_mode));
-
-    memcpy(&i2c_sensor_data_buff[sensor_mode], &data, sizeof(atomic_val_t));
-
-    *val = i2c_sensor_data_buff[sensor_mode];
-    // printk("%ld: val: %d\n", sensor_mode + atomic_get(&buffer_index), *val);
-
-    return 0;
-}
-
-int sensor_node_i2c_read_processed_cb(struct i2c_target_config *cfg, uint8_t *val)
-{
-    atomic_inc(&buffer_index);
-    size_t buffer_max = sensor_mode ? SENS_BUFFER_SIZE(sensor_mode) : sizeof(struct sensor_reading);
-
-    if (buffer_index >= buffer_max)
-    {
-        *val = 0xFF;
-    }
-    else
-    {
-        *val = i2c_sensor_data_buff[sensor_mode + atomic_get(&buffer_index)];
-    }
-    // printk("%ld: val: %d\n", sensor_mode + atomic_get(&buffer_index), *val);
-    return 0;
-}
-
-int sensor_node_i2c_stop_cb(struct i2c_target_config *cfg)
-{
-    atomic_set(&buffer_index, 0);
-
-    return 0;
-}
-
-static struct i2c_target_callbacks sensor_node_i2c_callbacks = {
-    .write_requested = sensor_node_i2c_write_requested_cb,
-    .write_received = sensor_node_i2c_write_received_cb,
-    .read_requested = sensor_node_i2c_read_requested_cb,
-    .read_processed = sensor_node_i2c_read_processed_cb,
-    .stop = sensor_node_i2c_stop_cb,
-};
 
 void i2c_routine(void *, void *, void *)
 {
     int err;
-    
     const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
-    static struct i2c_target_config i2c_cfg = {
+
+    struct i2c_target_callbacks sensor_node_i2c_callbacks = {
+        .write_requested = i2c_write_requested_cb,
+        .write_received = i2c_write_received_cb,
+        .read_requested = i2c_read_requested_cb,
+        .read_processed = i2c_read_processed_cb,
+        .stop = i2c_stop_cb,
+    };
+    
+    struct i2c_target_config i2c_cfg = {
         .address = 0x60,
         .callbacks = &sensor_node_i2c_callbacks,
     };
-
-   
 
     err = i2c_target_register(i2c_dev, &i2c_cfg);
     if (err < 0)
@@ -263,44 +266,10 @@ void i2c_routine(void *, void *, void *)
         return;
     }
 
-    printk("I2C target registered at 0x60\n");
-
     while(1) k_sleep(K_FOREVER);
 }
 
-/* BME680 temperature sensor thread */
-void bme680_thread_fn(void *p1, void *p2, void *p3)
-{
-    const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c1));
+// THREAD INITIALIZATIONS SECTION
 
-    k_msleep(2000);
-
-    if (!device_is_ready(i2c_dev)) {
-        printk("BME680: i2c1 not ready\n");
-        return;
-    }
-
-    if (bme680_init(i2c_dev, &bme680_calib_data) != 0) {
-        printk("BME680: init failed\n");
-        return;
-    }
-
-    while (1) {
-        int32_t temp;
-        if (bme680_read_temp(i2c_dev, &bme680_calib_data, &temp) == 0) {
-            atomic_set(&sens_reading.temperature, (atomic_val_t)temp);
-            printk("Temperature: %d.%02d C\n", temp / 100, temp % 100);
-        }
-        k_msleep(3000);
-    }
-}
-
-#define HR_STACK_SIZE 500
-#define SENSOR_THREAD_PRIO 5
-#define COMM_THREAD_PRIO 5
-
-
-/*  BME680 thread definition */
-K_THREAD_DEFINE(bme680_thread, 1024, bme680_thread_fn, NULL, NULL, NULL, 5, 0, 0);
 K_THREAD_DEFINE(heart_rate_thread, HR_STACK_SIZE, heart_rate_routine, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
-K_THREAD_DEFINE(i2c_thread, HR_STACK_SIZE, i2c_routine, NULL, NULL, NULL, COMM_THREAD_PRIO, 0, 0);
+K_THREAD_DEFINE(i2c_thread, HR_STACK_SIZE, i2c_routine, NULL, NULL, NULL, I2C_THREAD_PRIO, 0, 0);

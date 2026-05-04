@@ -1,45 +1,107 @@
 #include <zephyr/kernel.h>
-#include <zephyr/drivers/uart.h> // fro terminal output
-#include <zephyr/drivers/i2c.h>
 #include <zephyr/sys/printk.h>
-#include <stdint.h>  //for uint32_t
-
- //sensor command definitions 
-#define SENSOR_NODE_ADDR  0x60
-#define CMD_HEART_RATE    0x01
-#define CMD_BLOOD_OXYGEN  0x02
-#define CMD_TEMPERATURE   0x03
+#include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/i2c.h>
 
 #define SENSOR_NODE_DEV_ADDR	0x60
 #define SENSOR_NODE_ID_ADDR		0xFF
 
+#define PRINT_MENU printk("Health Monitor Base Node\r\n"	\
+				"===========================\r\n"			\
+				"0. All sensors\r\n"						\
+				"1. Heart rate sensor\r\n"					\
+				"2. Blood oxygen (SpO2) sensor\r\n"			\
+				"3. Temperature sensor\r\n")
+
+typedef enum {
+	SENSOR_IDLE,
+	SENSOR_RUNNING,
+} sensor_state_t;
+
+static const struct device *usb_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 static const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
+
+static atomic_t sensor_mode;
+static volatile sensor_state_t sensor_state = SENSOR_IDLE;
+
+void serial_cb(const struct device *dev, void *data)
+{
+	uint8_t ch;
+
+	if (!uart_irq_update(dev))
+	{
+		return;
+	}
+
+	if (uart_irq_rx_ready(dev))
+	{
+		while(uart_fifo_read(dev, &ch, 1) > 0)
+		{
+			// uart_poll_out(dev, ch);
+
+			if (sensor_state == SENSOR_RUNNING)
+			{
+				if (ch == 'q')
+				{
+					atomic_set(&sensor_mode, 0);
+					sensor_state = SENSOR_IDLE;
+
+					PRINT_MENU;
+				}
+			}
+			else if (sensor_state == SENSOR_IDLE)
+			{
+				switch(ch)
+				{
+					case '0':
+					case '1':
+					case '2':
+					case '3':
+						atomic_set(&sensor_mode, ch - '0');
+						sensor_state = SENSOR_RUNNING;
+						printk("Retrieving mode %ld\n", atomic_get(&sensor_mode));
+						printk("Press 'q' to stop\n");
+						break;
+					default:
+						break;
+
+				}
+			}
+		}
+	}
+}
 
 int main(void)
 {
 	int err;
+	uint32_t dtr = 0;
 	uint8_t dev_id;
-	uint8_t hr_addr = 0x01;
-	uint32_t sensor_data;
+	uint8_t sensor_addr;
+	uint8_t sensor_raw_data[sizeof(uint32_t) * 3];
+	uint32_t sensor_data[3];
+	sensor_mode = ATOMIC_INIT(0);
 
-	/*added uart device and DTR wait so output is visible on terminal */
-    const struct device *uart_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
-    uint32_t dtr = 0;
-    uint8_t c = 0;
-
-	while (!dtr) {
-        uart_line_ctrl_get(uart_dev, UART_LINE_CTRL_DTR, &dtr);
-        k_sleep(K_MSEC(100));
-    }
-
-	uart_irq_rx_enable(uart_dev);
 	k_sleep(K_MSEC(500));
+
+	if (!device_is_ready(usb_dev))
+	{
+		printk("USB device not ready\n");
+		return 1;
+	}
 
 	if (!device_is_ready(i2c_dev))
 	{
-		printk("Device not ready\n");
+		printk("I2C device not ready\n");
 		return 1;
 	}
+
+	while(!dtr)
+	{
+		uart_line_ctrl_get(usb_dev, UART_LINE_CTRL_DTR, &dtr);
+		k_sleep(K_MSEC(100));
+	}
+
+	uart_irq_callback_set(usb_dev, serial_cb);
 
 	err = i2c_reg_read_byte(i2c_dev, SENSOR_NODE_DEV_ADDR, SENSOR_NODE_ID_ADDR, &dev_id);
 	if (err < 0)
@@ -50,96 +112,49 @@ int main(void)
 
 	printk("Device ID: %d\n", dev_id);
 
+	PRINT_MENU;
+
+	uart_irq_rx_enable(usb_dev);
+
 	while(1)
 	{
-		err = i2c_write_read(i2c_dev, SENSOR_NODE_DEV_ADDR, &hr_addr, sizeof(uint8_t), &sensor_data, sizeof(sensor_data));
-		if (err < 0)
+		if (sensor_state == SENSOR_RUNNING)
 		{
-			printk("Cannot retrieve heart rate data (%d)\n", err);
-			return 1;
+			sensor_addr = atomic_get(&sensor_mode);
+			err = i2c_write_read(i2c_dev, SENSOR_NODE_DEV_ADDR, &sensor_addr, sizeof(sensor_addr), sensor_raw_data, sensor_addr == 0 ? sizeof(sensor_raw_data) : sizeof(uint32_t));
+			if (err < 0)
+			{
+				printk("Cannot retrieve sensor data (%d)\n", err);
+				return 1;
+			}
+
+			
+			for (int i = 0; i < (atomic_get(&sensor_mode) == 0 ? 3 : 1); i++)
+			{
+				memcpy(&sensor_data[atomic_get(&sensor_mode) == 0 ? 0 : atomic_get(&sensor_mode) - 1], sensor_raw_data, sizeof(sensor_raw_data));
+			}
+
+			switch(atomic_get(&sensor_mode))
+			{
+				case 0:
+					printk("Heart rate: %d BPM. Blood oxygen (SpO2): %d %%. Temperature: %d C\n", sensor_data[0], sensor_data[1], sensor_data[2]);
+					break;
+				case 1:
+					printk("Heart rate: %d BPM\n", sensor_data[0]);
+					break;
+				case 2:
+					printk("Blood oxygen (SpO2): %d %%\n", sensor_data[0]);
+					break;
+				case 3:
+					printk("Temperature: %d C\n", sensor_data[0]);
+					break;
+				default:
+					break;
+			}
+
+			k_sleep(K_MSEC(1000));
 		}
+	}
 
-		printk("Heart rate: %d BPM\n", sensor_data);
-
-		/*  read temperature from BME680 via sensor node */
-        uint8_t temp_cmd = CMD_TEMPERATURE;
-        uint32_t temp_data = 0;
-        err = i2c_write_read(i2c_dev, SENSOR_NODE_DEV_ADDR, &temp_cmd, sizeof(uint8_t), &temp_data, sizeof(temp_data));
-        if (err < 0)
-        {
-            printk("Cannot retrieve temperature data (%d)\n", err);
-        }
-        else
-        {
-            printk("Temperature: %d.%02d C\n", temp_data / 100, temp_data % 100);
-        }
-
-        k_sleep(K_MSEC(1000));
-    }
-
-    return 0;
+	return 0;
 }
-
-
-	/*
-	//sensor menu 
-	printk("\n=== Health Monitor Base Node ===\n");
-
-    while (1) {
-        printk("\nSelect sensor:\n");
-        printk("  1 = Heart Rate\n");
-        printk("  2 = SpO2\n");
-        printk("  3 = Temperature\n");
-        printk("Enter choice: ");
-
-        while (uart_poll_in(uart_dev, &c) != 0) {
-            k_sleep(K_MSEC(10));
-        }
-
-        uint8_t flush;
-        while (uart_poll_in(uart_dev, &flush) == 0) {}
-        printk("%c\n", c);
-
-        uint8_t cmd;
-        switch (c) {
-            case '1': cmd = CMD_HEART_RATE;   break;
-            case '2': cmd = CMD_BLOOD_OXYGEN; break;
-            case '3': cmd = CMD_TEMPERATURE;  break;
-            default:
-                printk("Invalid. Press 1, 2 or 3.\n");
-                continue;
-        }
-
-        printk("Polling... press any key to return to menu\n\n");
-
-        while (1) {
-            uint8_t raw[4] = {0};
-            uint8_t cmd_byte = cmd;
-
-            if (i2c_write_read(i2c_dev, SENSOR_NODE_ADDR, &cmd_byte, 1, raw, 4) < 0) {
-                printk("ERROR: Failed to read sensor\n");
-            } else {
-                uint32_t value = (uint32_t)raw[0]         |
-                                ((uint32_t)raw[1] << 8)   |
-                                ((uint32_t)raw[2] << 16)  |
-                                ((uint32_t)raw[3] << 24);
-
-                if (cmd == CMD_TEMPERATURE) {
-                    printk("Temperature: %d.%02d C\n", value / 100, value % 100);
-                } else if (cmd == CMD_HEART_RATE) {
-                    printk("Heart Rate: %d BPM\n", value);
-                } else {
-                    printk("SpO2: %d%%\n", value);
-                }
-            }
-
-            k_msleep(1000);
-
-            if (uart_poll_in(uart_dev, &c) == 0) {
-                break;
-            }
-        }
-    }
-
-    return 0;
-} */

@@ -1,55 +1,36 @@
 / {
     zephyr,user {
-        io-channels = <&adc 0>;
-    };
+		io-channels = <&adc 0>;
+	};
+
+
 };
 
 &pinctrl {
-    i2c0_default: i2c0_default {
-        group1 {
-            /* added pinmux */
-            pinmux = <I2C0_SDA_P4>, <I2C0_SCL_P5>;
-            input-enable;
-            input-schmitt-enable;
-            bias-pull-up; /* Ahyar's original */
-        };
-    };
+	/* for I2C communication */
+	i2c0_default: i2c0_default {
+		group1 {
+			bias-pull-up;
+		};
+	};
 
-    /*added i2c1 pinctrl for BME680 sensor on GP2/GP3 */
-    i2c1_default: i2c1_default {
-        group1 {
-            pinmux = <I2C1_SDA_P2>, <I2C1_SCL_P3>;
-            input-enable;
-            input-schmitt-enable;
-            bias-pull-up;
-        };
-    };
+	/* for sensor communication */
+	i2c1_default: i2c1_default {
+		group1 {
+			bias-pull-up;
+		};
+	};
 };
 
 &adc {
-    #address-cells = <1>;
-    #size-cells = <0>;
-    channel@0 {
-        reg = <0>;
-        zephyr,gain = "ADC_GAIN_1";
-        zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
-        zephyr,resolution = <12>;
-    };
-};
+	#address-cells = <1>;
+	#size-cells = <0>;
 
-/* added i2c0 node - enables I2C target bus for base node communication */
-&i2c0 {
-    status = "okay";
-    pinctrl-0 = <&i2c0_default>;
-    pinctrl-names = "default";
-    clock-frequency = <100000>;
-};
-
-/* added i2c1 node - BME680 sensor bus */
-&i2c1 {
-    status = "okay";
-    pinctrl-0 = <&i2c1_default>;
-    pinctrl-names = "default";
-    clock-frequency = <100000>;
+	channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
 };
