@@ -5,6 +5,8 @@
 #include <zephyr/drivers/uart.h>
 #include <stddef.h>
 
+#include "bme680.h"
+
 // PRE-PROCESSING SECTION
 
 #if !DT_NODE_EXISTS(DT_PATH(zephyr_user)) || !DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
@@ -17,7 +19,7 @@ struct sensor_reading {
     uint32_t temperature;
 };
 
-#define HR_STACK_SIZE 500
+#define SENSOR_STACK_SIZE 1024
 #define SENSOR_THREAD_PRIO 5
 #define I2C_THREAD_PRIO 5
 
@@ -34,11 +36,6 @@ struct sensor_reading {
 #define SENS_BUFFER_SIZE(sensor) sizeof(uint32_t)
 
 // GLOBAL VARIABLES SECTION
-
-static const struct adc_dt_spec adc_channels[] = {
-	DT_FOREACH_PROP_ELEM(DT_PATH(zephyr_user), io_channels,
-			     DT_SPEC_AND_COMMA_FOR_INPUTS)
-};
 
 static struct sensor_reading sensor_data;
 
@@ -168,12 +165,45 @@ bool heart_beat_detected(uint32_t raw_val)
 
 // TEMPERATURE FUNCTIONS SECTION
 
-/* code here */
+void temperature_routine(void *p1, void *p2, void *p3)
+{
+    const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c1));
+
+    struct bme680_calib bme680_calib_data;
+
+    k_msleep(2000);
+
+    if (!device_is_ready(i2c_dev)) {
+        printk("BME680: i2c1 not ready\n");
+        return;
+    }
+
+    if (bme680_init(i2c_dev, &bme680_calib_data) != 0) {
+        printk("BME680: init failed\n");
+        return;
+    }
+
+    while (1) {
+        int32_t temp;
+        if (bme680_read_temp(i2c_dev, &bme680_calib_data, &temp) == 0) {
+            k_spinlock_key_t key = k_spin_lock(&sensor_lock);
+            sensor_data.temperature = temp;
+            k_spin_unlock(&sensor_lock, key);
+            printk("Temperature: %d.%02d C\n", temp / 100, temp % 100);
+        }
+        k_msleep(3000);
+    }
+}
 
 // ROUTINES SECTION
 
 void heart_rate_routine(void *, void *, void *)
 {
+    const struct adc_dt_spec adc_channels[] = {
+        DT_FOREACH_PROP_ELEM(DT_PATH(zephyr_user), io_channels,
+                    DT_SPEC_AND_COMMA_FOR_INPUTS)
+    };
+
     uint32_t beat_ms = 0;
 
     int err;
@@ -271,5 +301,6 @@ void i2c_routine(void *, void *, void *)
 
 // THREAD INITIALIZATIONS SECTION
 
-K_THREAD_DEFINE(heart_rate_thread, HR_STACK_SIZE, heart_rate_routine, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
-K_THREAD_DEFINE(i2c_thread, HR_STACK_SIZE, i2c_routine, NULL, NULL, NULL, I2C_THREAD_PRIO, 0, 0);
+K_THREAD_DEFINE(heart_rate_thread, SENSOR_STACK_SIZE, heart_rate_routine, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
+K_THREAD_DEFINE(temperature_thread, SENSOR_STACK_SIZE, temperature_routine, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
+K_THREAD_DEFINE(i2c_thread, SENSOR_STACK_SIZE, i2c_routine, NULL, NULL, NULL, I2C_THREAD_PRIO, 0, 0);
