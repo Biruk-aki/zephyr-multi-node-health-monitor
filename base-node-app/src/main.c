@@ -2,6 +2,7 @@
 #include <zephyr/sys/printk.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/drivers/i2c.h>
+#include <string.h>
 
 #define SENSOR_NODE_DEV_ADDR	0x60
 #define SENSOR_NODE_ID_ADDR		0xFF
@@ -37,8 +38,6 @@ void serial_cb(const struct device *dev, void *data)
 	{
 		while(uart_fifo_read(dev, &ch, 1) > 0)
 		{
-			// uart_poll_out(dev, ch);
-
 			if (sensor_state == SENSOR_RUNNING)
 			{
 				if (ch == 'q')
@@ -64,7 +63,6 @@ void serial_cb(const struct device *dev, void *data)
 						break;
 					default:
 						break;
-
 				}
 			}
 		}
@@ -128,16 +126,20 @@ int main(void)
 				return 1;
 			}
 
-			
-			for (int i = 0; i < (atomic_get(&sensor_mode) == 0 ? 3 : 1); i++)
-			{
-				memcpy(&sensor_data[atomic_get(&sensor_mode) == 0 ? 0 : atomic_get(&sensor_mode) - 1], sensor_raw_data, sizeof(sensor_raw_data));
+			if (atomic_get(&sensor_mode) == 0) {
+				for (int i = 0; i < 3; i++) {
+					memcpy(&sensor_data[i], &sensor_raw_data[i * sizeof(uint32_t)], sizeof(uint32_t));
+				}
+			} else {
+				memcpy(&sensor_data[0], sensor_raw_data, sizeof(uint32_t));
 			}
 
 			switch(atomic_get(&sensor_mode))
 			{
 				case 0:
-					printk("Heart rate: %d BPM. Blood oxygen (SpO2): %d %%. Temperature: %d C\n", sensor_data[0], sensor_data[1], sensor_data[2]);
+					printk("Heart rate: %d BPM. Blood oxygen (SpO2): %d %%. Temperature: %d.%02d C\n",
+						sensor_data[0], sensor_data[1],
+						sensor_data[2] / 100, sensor_data[2] % 100);
 					break;
 				case 1:
 					printk("Heart rate: %d BPM\n", sensor_data[0]);
@@ -146,7 +148,8 @@ int main(void)
 					printk("Blood oxygen (SpO2): %d %%\n", sensor_data[0]);
 					break;
 				case 3:
-					printk("Temperature: %d C\n", sensor_data[0]);
+					printk("Temperature: %d.%02d C\n",
+						sensor_data[0] / 100, sensor_data[0] % 100);
 					break;
 				default:
 					break;

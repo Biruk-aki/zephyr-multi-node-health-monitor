@@ -7,4 +7,5 @@ project(blinky)
 target_sources(app PRIVATE
     src/main.c
     src/bme680.c
+    src/max30101/max30101.c
 )

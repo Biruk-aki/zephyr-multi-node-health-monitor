@@ -5,19 +5,25 @@
 };
 
 &pinctrl {
-	/* for I2C communication */
-	i2c0_default: i2c0_default {
-		group1 {
-			bias-pull-up;
-		};
-	};
+    /* I2C0 on GP4/GP5 — I2C target (slave) toward base node */
+    i2c0_default: i2c0_default {
+        group1 {
+            pinmux = <I2C0_SDA_P4>, <I2C0_SCL_P5>;
+            input-enable;
+            input-schmitt-enable;
+            bias-pull-up;
+        };
+    };
 
-	/* for sensor communication */
-	i2c1_default: i2c1_default {
-		group1 {
-			bias-pull-up;
-		};
-	};
+    /* I2C1 on GP2/GP3 — sensor bus (BME680 + MAX30101) */
+    i2c1_default: i2c1_default {
+        group1 {
+            pinmux = <I2C1_SDA_P2>, <I2C1_SCL_P3>;
+            input-enable;
+            input-schmitt-enable;
+            bias-pull-up;
+        };
+    };
 };
 
 &adc {
@@ -31,4 +37,31 @@
 		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
 		zephyr,resolution = <12>;
 	};
+};
+
+
+/* ── I2C0 — target bus toward base node ── */
+&i2c0 {
+    status = "okay";
+    pinctrl-0     = <&i2c0_default>;
+    pinctrl-names = "default";
+    clock-frequency = <100000>;
+};
+
+
+/* ── I2C1 — sensor bus (BME680 + MAX30101) ── */
+&i2c1 {
+    status = "okay";
+    pinctrl-0     = <&i2c1_default>;
+    pinctrl-names = "default";
+    clock-frequency = <100000>;
+
+    /*
+     * MAX30101 declared WITHOUT a compatible binding so the Zephyr
+     * sensor driver does NOT claim this device.
+     * Our custom max30101.c talks to it directly via raw I2C.
+     */
+    max30101: max30101@57 {
+        reg = <0x57>;
+    };
 };

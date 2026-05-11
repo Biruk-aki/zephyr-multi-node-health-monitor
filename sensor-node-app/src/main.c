@@ -6,6 +6,8 @@
 #include <stddef.h>
 
 #include "bme680.h"
+#include "./max30101/max30101.h"
+#include <string.h>
 
 // PRE-PROCESSING SECTION
 
@@ -22,6 +24,7 @@ struct sensor_reading {
 #define SENSOR_STACK_SIZE 1024
 #define SENSOR_THREAD_PRIO 5
 #define I2C_THREAD_PRIO 5
+#define MAX_STACK_SIZE      1024
 
 #define DT_SPEC_AND_COMMA_FOR_INPUTS(node_id, prop, idx) \
     COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node_id, prop, idx, input), \
@@ -38,6 +41,8 @@ struct sensor_reading {
 // GLOBAL VARIABLES SECTION
 
 static struct sensor_reading sensor_data;
+
+
 
 static uint8_t sensor_mode;
 static size_t buffer_index;
@@ -299,8 +304,44 @@ void i2c_routine(void *, void *, void *)
     while(1) k_sleep(K_FOREVER);
 }
 
+
+void max30101_thread_fn(void *p1, void *p2, void *p3)
+{
+    if (max30101_init() != 0) {
+        printk("MAX30101: init failed\n");
+        return;
+    }
+
+    k_msleep(500);
+
+    while (1) {
+        uint32_t red = 0, ir = 0;
+
+        if (max30101_read(&red, &ir) == 0) {
+            if (ir > 80000U) {
+                float spo2 = 0.0f;
+                if (max30101_get_spo2(&spo2) == 0) {
+                
+                    k_spinlock_key_t key = k_spin_lock(&sensor_lock);
+                    sensor_data.blood_oxygen = (uint32_t)spo2;
+                k_spin_unlock(&sensor_lock, key);
+                 printk("SpO2: %d %%\n", (int)spo2);
+                }
+            } else {
+                printk("No finger detected\n");
+            }
+        }
+
+        k_msleep(100);
+    }
+}
+
+
 // THREAD INITIALIZATIONS SECTION
 
 K_THREAD_DEFINE(heart_rate_thread, SENSOR_STACK_SIZE, heart_rate_routine, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
 K_THREAD_DEFINE(temperature_thread, SENSOR_STACK_SIZE, temperature_routine, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
 K_THREAD_DEFINE(i2c_thread, SENSOR_STACK_SIZE, i2c_routine, NULL, NULL, NULL, I2C_THREAD_PRIO, 0, 0);
+
+
+K_THREAD_DEFINE(max30101_thread, MAX_STACK_SIZE, max30101_thread_fn, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
