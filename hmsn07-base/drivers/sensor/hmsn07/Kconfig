@@ -1,0 +1,27 @@
+# Copyright (c) 2021 Nordic Semiconductor ASA
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig HMSN07
+	bool "Health Monitoring Sensor Node (Group 7)"
+	default y
+	depends on DT_HAS_ZEPHYR_HMSN07_ENABLED
+	select I2C
+	help
+	  Health Monitoring Sensor Node.
+
+if HMSN07
+    config HMSN07_HR
+        bool "HMSN07 Heart Rate Sensor"
+        help
+          When enabled, the HMSN07 can monitor heart rate.
+
+    config HMSN07_BO
+        bool "HMSN07 Blood-Oxygen (SpO2) Sensor"
+        help
+          When enabled, the HMSN07 can monitor blood-oxygen (SpO2).
+
+    config HMSN07_T
+        bool "HMSN07 Temperature Sensor"
+        help
+          When enabled, the HMSN07 can monitor temperature.
+endif

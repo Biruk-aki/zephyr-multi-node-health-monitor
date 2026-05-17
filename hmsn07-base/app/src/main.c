@@ -1,0 +1,160 @@
+#include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/sensor.h>
+#include <string.h>
+
+#include<app/drivers/sensor/hmsn07.h>
+
+#define PRINT_MENU printk("Health Monitor Base Node\r\n"	\
+				"===========================\r\n"			\
+				"0. All sensors\r\n"						\
+				"1. Heart rate sensor\r\n"					\
+				"2. Blood oxygen (SpO2) sensor\r\n"			\
+				"3. Temperature sensor\r\n")
+
+typedef enum {
+	SENSOR_IDLE,
+	SENSOR_RUNNING,
+} sensor_state_t;
+
+static atomic_t sensor_mode;
+static volatile sensor_state_t sensor_state = SENSOR_IDLE;
+
+void serial_cb(const struct device *dev, void *data)
+{
+	uint8_t ch;
+
+	if (!uart_irq_update(dev))
+	{
+		return;
+	}
+
+	if (uart_irq_rx_ready(dev))
+	{
+		while(uart_fifo_read(dev, &ch, 1) > 0)
+		{
+			if (sensor_state == SENSOR_RUNNING)
+			{
+				if (ch == 'q')
+				{
+					atomic_set(&sensor_mode, 0);
+					sensor_state = SENSOR_IDLE;
+
+					PRINT_MENU;
+				}
+			}
+			else if (sensor_state == SENSOR_IDLE)
+			{
+				switch(ch)
+				{
+					case '0':
+					case '1':
+					case '2':
+					case '3':
+						atomic_set(&sensor_mode, ch - '0' + SENSOR_CHAN_ALL);
+						sensor_state = SENSOR_RUNNING;
+						printk("Retrieving mode %ld\n", atomic_get(&sensor_mode));
+						printk("Press 'q' to stop\n");
+						break;
+					default:
+						break;
+				}
+			}
+		}
+	}
+}
+
+int main(void)
+{
+	const struct device *usb_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+	const struct device *sensor_dev = DEVICE_DT_GET_ANY(zephyr_hmsn07);
+	struct sensor_value val[3];
+	uint32_t dtr = 0;
+	uint8_t sensor_chan;
+	int err;
+
+	sensor_mode = ATOMIC_INIT(0);
+
+	k_sleep(K_MSEC(500));
+
+	if (!device_is_ready(usb_dev))
+	{
+		printk("USB device not ready\n");
+		return 1;
+	}
+
+	while(!dtr)
+	{
+		uart_line_ctrl_get(usb_dev, UART_LINE_CTRL_DTR, &dtr);
+		k_sleep(K_MSEC(100));
+	}
+
+	if (sensor_dev == NULL) {
+        printk("sensor: device not found\n");
+        return -1;
+    }
+
+    if (!device_is_ready(sensor_dev)) {
+        printk("sensor %s: device not ready\n", sensor_dev->name);
+        return -1;
+    }
+	
+	printk("Connected to sensor device: %s\n", sensor_dev->name);
+
+	uart_irq_callback_set(usb_dev, serial_cb);
+
+	PRINT_MENU;
+
+	uart_irq_rx_enable(usb_dev);
+
+	while(1)
+	{
+		if (sensor_state == SENSOR_RUNNING)
+		{
+			sensor_chan = atomic_get(&sensor_mode);
+
+			err = sensor_sample_fetch_chan(sensor_dev, sensor_chan);
+			if (err < 0)
+			{
+				printk("Cannot retrieve sensor data (%d)\n", err);
+				continue;
+			}
+
+			for (size_t i = 0; i < (sensor_chan == SENSOR_CHAN_ALL ? 3 : 1); i++)
+			{
+				err = sensor_channel_get(sensor_dev, sensor_chan + i + 1, &val[i]);
+				if (err < 0)
+				{
+					printk("Cannot retrieve sensor data channel %d (%d)\n", sensor_chan, err);
+				}
+			}
+
+			switch(sensor_chan)
+			{
+				case SENSOR_CHAN_ALL:
+					printk("Heart rate: %d BPM. Blood oxygen (SpO2): %d %%. Temperature: %d.%02d C\n",
+						val[0].val1, val[1].val1,
+						val[2].val1, val[2].val2);
+					break;
+				case HMSN07_CHAN_HEART_RATE:
+					printk("Heart rate: %d BPM\n", val[0].val1);
+					break;
+				case HMSN07_CHAN_SPO2:
+					printk("Blood oxygen (SpO2): %d %%\n", val[0].val1);
+					break;
+				case HMSN07_CHAN_BODY_TEMP:
+					printk("Temperature: %d.%02d C\n",
+						val[0].val1, val[0].val2);
+					break;
+				default:
+					break;
+			}
+
+			k_sleep(K_MSEC(1000));
+		}
+	}
+
+	return 0;
+}

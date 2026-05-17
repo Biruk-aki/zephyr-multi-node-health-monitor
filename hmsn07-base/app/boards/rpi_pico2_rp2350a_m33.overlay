@@ -1,0 +1,29 @@
+/ {
+	chosen {
+		zephyr,console = &cdc_acm_uart0;
+	};
+};
+
+&i2c0 {
+	status = "okay";
+	
+	hmsn07@60 {
+		compatible = "zephyr,hmsn07";
+		reg = <0x60>;
+		status = "okay";
+	};
+};
+
+&pinctrl {
+	i2c0_default: i2c0_default {
+		group1 {
+			bias-pull-up;
+		};
+	};
+};
+
+&zephyr_udc0 {
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};

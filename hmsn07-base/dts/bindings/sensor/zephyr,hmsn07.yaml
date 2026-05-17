@@ -1,0 +1,12 @@
+# Copyright (c) 2021 Nordic Semiconductor ASA
+# SPDX-License-Identifier: Apache-2.0
+
+title: PES Project Health Monitoring Sensor Node (Group 7) - I2C
+
+description: |
+  The sensor node is an integrated health monitoring sensor that measures 
+  heart rate, blood-oxygen, and temperature
+
+compatible: "zephyr,hmsn07"
+
+include: [sensor-device.yaml, i2c-device.yaml]

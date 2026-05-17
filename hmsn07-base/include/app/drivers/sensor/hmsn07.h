@@ -1,0 +1,13 @@
+#ifndef ZEPHYR_INCLUDE_CUSTOM_SENSOR_DRIVER_HMSN07_H_
+#define ZEPHYR_INCLUDE_CUSTOM_SENSOR_DRIVER_HMSN07_H_
+
+#include <zephyr/drivers/sensor.h>
+
+enum hmsn07_custom_channels
+{
+    HMSN07_CHAN_HEART_RATE = SENSOR_CHAN_PRIV_START,
+    HMSN07_CHAN_SPO2,
+    HMSN07_CHAN_BODY_TEMP,
+};
+
+#endif
