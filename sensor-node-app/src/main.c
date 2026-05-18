@@ -324,6 +324,9 @@ void max30101_thread_fn(void *p1, void *p2, void *p3)
                  printk("SpO2: %d %%\n", (int)spo2);
                 }
             } else {
+                k_spinlock_key_t key = k_spin_lock(&sensor_lock);
+                sensor_data.blood_oxygen = 0;
+                k_spin_unlock(&sensor_lock, key);
                 printk("No finger detected\n");
             }
         }

@@ -96,7 +96,7 @@ static int hmsn07_sample_fetch(const struct device *dev, enum sensor_channel cha
     else
     {
 
-        rc = config->bus_io->read(dev, (uint8_t*)((uint32_t*)data + sensor_mode), sizeof(uint32_t));
+        rc = config->bus_io->read(dev, (uint8_t*)((uint32_t*)data + sensor_mode - 1), sizeof(uint32_t));
     }
 
     if (rc < 0)
