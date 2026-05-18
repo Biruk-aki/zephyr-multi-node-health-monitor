@@ -21,10 +21,9 @@ struct sensor_reading {
     uint32_t temperature;
 };
 
-#define SENSOR_STACK_SIZE 1024
-#define SENSOR_THREAD_PRIO 5
-#define I2C_THREAD_PRIO 5
-#define MAX_STACK_SIZE      1024
+#define SENSOR_STACK_SIZE   1024
+#define SENSOR_THREAD_PRIO  5
+#define I2C_THREAD_PRIO     5
 
 #define DT_SPEC_AND_COMMA_FOR_INPUTS(node_id, prop, idx) \
     COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node_id, prop, idx, input), \
@@ -36,13 +35,11 @@ struct sensor_reading {
 #define SENSOR_BO_OFFSET offsetof(struct sensor_reading, blood_oxygen)
 #define SENSOR_T_OFFSET offsetof(struct sensor_reading, temperature)
 
-#define SENS_BUFFER_SIZE(sensor) sizeof(uint32_t)
+#define SENSOR_BUFFER_MAX sizeof(struct sensor_reading)
 
 // GLOBAL VARIABLES SECTION
 
 static struct sensor_reading sensor_data;
-
-
 
 static uint8_t sensor_mode;
 static size_t buffer_index;
@@ -107,9 +104,8 @@ int i2c_read_requested_cb(struct i2c_target_config *cfg, uint8_t *val)
 int i2c_read_processed_cb(struct i2c_target_config *cfg, uint8_t *val)
 {
     buffer_index++;
-    size_t buffer_max = sensor_mode ? SENS_BUFFER_SIZE(sensor_mode) : sizeof(struct sensor_reading);
 
-    if (buffer_index >= buffer_max)
+    if (buffer_index >= SENSOR_BUFFER_MAX)
     {
         *val = 0xFF;
     }
@@ -344,4 +340,4 @@ K_THREAD_DEFINE(temperature_thread, SENSOR_STACK_SIZE, temperature_routine, NULL
 K_THREAD_DEFINE(i2c_thread, SENSOR_STACK_SIZE, i2c_routine, NULL, NULL, NULL, I2C_THREAD_PRIO, 0, 0);
 
 
-K_THREAD_DEFINE(max30101_thread, MAX_STACK_SIZE, max30101_thread_fn, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);
+K_THREAD_DEFINE(max30101_thread, SENSOR_STACK_SIZE, max30101_thread_fn, NULL, NULL, NULL, SENSOR_THREAD_PRIO, 0, 0);

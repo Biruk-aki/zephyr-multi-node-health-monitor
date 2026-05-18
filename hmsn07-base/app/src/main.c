@@ -124,10 +124,10 @@ int main(void)
 
 			for (size_t i = 0; i < (sensor_chan == SENSOR_CHAN_ALL ? 3 : 1); i++)
 			{
-				err = sensor_channel_get(sensor_dev, sensor_chan + i + 1, &val[i]);
+				err = sensor_channel_get(sensor_dev, sensor_chan + i + (sensor_mode == SENSOR_CHAN_ALL ? 1 : 0), &val[i]);
 				if (err < 0)
 				{
-					printk("Cannot retrieve sensor data channel %d (%d)\n", sensor_chan, err);
+					printk("Cannot retrieve sensor data channel %d (%d)\n", sensor_chan + i + (sensor_mode == SENSOR_CHAN_ALL ? 1 : 0), err);
 				}
 			}
 
