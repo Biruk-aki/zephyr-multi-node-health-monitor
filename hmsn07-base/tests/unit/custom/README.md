@@ -32,7 +32,7 @@ Replace `<user>` with your Windows username.
 ## Build and run
 
 ```bash
-cd /mnt/c/proj/1dt108_pes_project/hmsn07-base/tests/lib/custom
+cd /mnt/c/proj/1dt108_pes_project/hmsn07-base/tests/unit/custom
 west build -b native_sim .
 ./build/zephyr/zephyr.exe
 ```
