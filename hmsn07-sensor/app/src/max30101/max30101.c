@@ -30,6 +30,10 @@
  * ========================================================= */
 static const struct device *i2c_dev;
 
+//configuration
+#define SPO2_SAMPLES_MAX 100 //limit 
+static  uint8_t SPO2_SAMPLES = 15; //samples before calculating spo2,
+
 /* =========================================================
  * Low-level helpers
  * ========================================================= */
@@ -163,7 +167,15 @@ int max30101_read(uint32_t *red, uint32_t *ir)
  * lookup table supplied by Maxim, but this is a reasonable
  * demonstration approximation.
  * ========================================================= */
-#define SPO2_SAMPLES 50
+//#define SPO2_SAMPLES 50
+
+void max30101_apply_config(uint8_t cmd, uint8_t val){
+    if(cmd==0xB2){
+        if(val > 0 && val <= SPO2_SAMPLES_MAX){
+            SPO2_SAMPLES = val;
+        }
+    }
+}
 
 int max30101_get_spo2(float *spo2)
 {
@@ -171,6 +183,7 @@ int max30101_get_spo2(float *spo2)
     uint32_t ir_buf[SPO2_SAMPLES];
 
     /* Collect samples */
+     
     for (int i = 0; i < SPO2_SAMPLES; i++) {
         int ret;
         /* Retry until a fresh sample is available */

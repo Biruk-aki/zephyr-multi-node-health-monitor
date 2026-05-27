@@ -128,11 +128,29 @@ static int hmsn07_channel_get(const struct device *dev, enum sensor_channel chan
 
     return 0;
 }
+// 2 bytes sent over i2c command and value
+static int hmsn07_attr_set( const struct device *dev, enum sensor_channel chan, enum sensor_attribute attr, const struct sensor_value *val)
+{
+    const struct hmsn07_config *config = dev->config;
+    uint8_t buf[2];
+    if(attr == (enum sensor_attribute)HMSN07_ATTR_SW_SAMPLE_COUNT)
+    {
+        buf[0]= 0xB2;
+    }
+    else
+    {
+        return -ENOTSUP;
+    }
+
+    buf[1]=(uint8_t)val->val1;
+    return config->bus_io->write(dev, buf, sizeof(buf));
+}
 
 static DEVICE_API(sensor, hmsn07_api_fns) = 
 {
 	.sample_fetch = hmsn07_sample_fetch,
 	.channel_get = hmsn07_channel_get,
+	.attr_set = hmsn07_attr_set,
 };
 
 #define HMSN07_DEFINE(inst)                                     \

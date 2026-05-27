@@ -102,6 +102,11 @@ int main(void)
     }
 	
 	printk("Connected to sensor device: %s\n", sensor_dev->name);
+//configure sensor attributes before requesting data
+	struct sensor_value attr_val;
+
+	attr_val.val1=30; // sample count for software averaging
+	sensor_attr_set(sensor_dev,SENSOR_CHAN_ALL,(enum sensor_attribute)HMSN07_ATTR_SW_SAMPLE_COUNT,&attr_val);
 
 	uart_irq_callback_set(usb_dev, serial_cb);
 

@@ -52,6 +52,14 @@ int i2c_write_requested_cb(struct i2c_target_config *config)
 
 int i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
 {
+//store the config command and apply the value next
+    static uint8_t pending_cmd = 0;
+    if (pending_cmd != 0) {
+        max30101_apply_config(pending_cmd, val);
+        pending_cmd = 0;
+        return 0;
+    }
+
     switch(val)
     {
         case 0x00:
@@ -68,6 +76,9 @@ int i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
             break;
         case 0xFF:
             sensor_reading.sensor_mode = 0xFF;
+            break;
+        case 0xB2:
+            pending_cmd = val;
             break;
         default:
             break;

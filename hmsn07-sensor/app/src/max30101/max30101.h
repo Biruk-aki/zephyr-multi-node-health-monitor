@@ -18,6 +18,8 @@ int max30101_read(uint32_t *red, uint32_t *ir);
  * Populates *spo2 with a value in [0, 100]. Returns 0 on success.
  */
 int max30101_get_spo2(float *spo2);
+//configuration command handler
+void max30101_apply_config(uint8_t cmd, uint8_t val);
 
 /** Returns 1 if a finger is detected (IR > threshold), 0 otherwise. */
 int max30101_finger_detected(void);
