@@ -3,13 +3,16 @@
 #include <zephyr/drivers/adc.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/uart.h>
-
+//interrupt pin 
+#include <zephyr/drivers/gpio.h>
 #include <stddef.h>
 
 
 #include "sen-ky039hs/sen-ky039hs.h"
 #include "max30101/max30101.h"
 #include "bme680/bme680.h"
+
+static const struct gpio_dt_spec interrupt_gpio = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), interrupt_gpios);
 
 #if !DT_NODE_EXISTS(DT_PATH(zephyr_user)) || !DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
     #error "No suitable devicetree overlay specified"
@@ -27,6 +30,9 @@ struct sensor_status {
     struct sensor_data data;
     struct k_spinlock sensor_lock;
     uint8_t sensor_mode;
+//gpio 15
+    uint8_t gpio_asserted;
+    uint8_t selected_channel;
 };
 
 #define SENSOR_STACK_SIZE   1024
@@ -45,6 +51,22 @@ struct sensor_status {
 
 static struct sensor_status sensor_reading;
 
+/*helper function to notify the host that new sensor data is ready by asserting the interrupt pin.
+ The host can then read the data over I2C. 
+The channel parameter indicates which sensor data is ready (heart rate, spo2, or temperature).
+ If selected_channel is set to a specific channel, 
+only notify if that channel's data is ready.*/
+
+static void sensor_data_ready_notify(uint8_t channel){
+    if(sensor_reading.selected_channel !=0 && sensor_reading.selected_channel != channel){
+        return;
+    }
+    if(!sensor_reading.gpio_asserted){
+        gpio_pin_set_dt(&interrupt_gpio, 1);
+        sensor_reading.gpio_asserted = 1;
+    }
+
+}
 int i2c_write_requested_cb(struct i2c_target_config *config)
 {
 	return 0;
@@ -64,15 +86,19 @@ int i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
     {
         case 0x00:
             sensor_reading.sensor_mode = 0;
+            sensor_reading.selected_channel = 0;
             break;
         case 0x01:
             sensor_reading.sensor_mode = SENSOR_HR_OFFSET;
+            sensor_reading.selected_channel = 1;
             break;
         case 0x02:
             sensor_reading.sensor_mode = SENSOR_BO_OFFSET;
+            sensor_reading.selected_channel = 2;
             break;
         case 0x03:
             sensor_reading.sensor_mode = SENSOR_T_OFFSET;
+            sensor_reading.selected_channel = 3;
             break;
         case 0xFF:
             sensor_reading.sensor_mode = 0xFF;
@@ -80,6 +106,11 @@ int i2c_write_received_cb(struct i2c_target_config *cfg, uint8_t val)
         case 0xB2:
             pending_cmd = val;
             break;
+        case 0xAA:
+        // recieved and set the gpio low
+            gpio_pin_set_dt(&interrupt_gpio, 0);
+            sensor_reading.gpio_asserted = 0;
+            break;    
         default:
             break;
     }
@@ -135,6 +166,12 @@ void i2c_thread_fn(void *, void *, void *)
 {
     const struct device *i2c_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
     int err;
+    //gpio initialization
+    if(!gpio_is_ready_dt(&interrupt_gpio)){
+        printk("GPIO for interrupt not ready\n");
+        return;
+}
+    gpio_pin_configure_dt(&interrupt_gpio, GPIO_OUTPUT_INACTIVE);
 
     struct i2c_target_callbacks sensor_node_i2c_callbacks = {
         .write_requested = i2c_write_requested_cb,
@@ -235,6 +272,8 @@ void heart_rate_thread_fn(void *, void *, void *)
         k_spinlock_key_t key = k_spin_lock(&sensor_reading.sensor_lock);
         sensor_reading.data.heart_rate = heart_rate_bpm;
         k_spin_unlock(&sensor_reading.sensor_lock, key);
+        //notify the host that new heart rate data is ready
+        sensor_data_ready_notify(1);
 
         k_sleep(K_MSEC(SAMPLING_DELAY_MS));
         beat_ms += SAMPLING_DELAY_MS;
@@ -261,12 +300,16 @@ void spo2_thread_fn(void *p1, void *p2, void *p3)
                     k_spinlock_key_t key = k_spin_lock(&sensor_reading.sensor_lock);
                     sensor_reading.data.spo2 = (uint32_t)spo2;
                 k_spin_unlock(&sensor_reading.sensor_lock, key);
+//notify the host that new spo2 data is ready
+                    sensor_data_ready_notify(2);
                  printk("SpO2: %d %%\n", (int)spo2);
                 }
             } else {
                 k_spinlock_key_t key = k_spin_lock(&sensor_reading.sensor_lock);
                 sensor_reading.data.spo2 = 0;
                 k_spin_unlock(&sensor_reading.sensor_lock, key);
+//notify the host that new spo2 data is ready (0 indicates no finger detected)
+                sensor_data_ready_notify(2);
                 printk("No finger detected\n");
             }
         }
@@ -299,6 +342,9 @@ void temperature_thread_fn(void *p1, void *p2, void *p3)
             k_spinlock_key_t key = k_spin_lock(&sensor_reading.sensor_lock);
             sensor_reading.data.temperature = temp;
             k_spin_unlock(&sensor_reading.sensor_lock, key);
+
+            //notify the host that new temperature data is ready
+            sensor_data_ready_notify(3);
             printk("Temperature: %d.%02d C\n", temp / 100, temp % 100);
         }
         k_msleep(3000);

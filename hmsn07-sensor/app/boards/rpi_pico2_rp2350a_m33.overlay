@@ -1,6 +1,7 @@
 / {
     zephyr,user {
 		io-channels = <&adc 0>;
+        interrupt-gpios = <&gpio0 15 GPIO_ACTIVE_HIGH>;
 	};
 };
 
@@ -65,3 +66,4 @@
         reg = <0x57>;
     };
 };
+

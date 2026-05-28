@@ -5,7 +5,20 @@
 #include <zephyr/drivers/sensor.h>
 #include <string.h>
 
+#include<zephyr/drivers/gpio.h>
+
 #include<app/drivers/sensor/hmsn07.h>
+
+//static const struct gpio_dt_spec data_ready_gpio = GPIO_DT_SPEC_GET(DT_NODELABEL(data_ready_pin), gpios);
+static const struct gpio_dt_spec data_ready_gpio = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), gpios);
+static struct gpio_callback data_ready_cb;
+
+K_SEM_DEFINE(data_ready_sem, 0, 1);
+// ISR for data ready signal from sensor
+void data_ready_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+	k_sem_give(&data_ready_sem);
+}
 
 #define PRINT_MENU printk("Health Monitor Base Node\r\n"	\
 				"===========================\r\n"			\
@@ -102,6 +115,18 @@ int main(void)
     }
 	
 	printk("Connected to sensor device: %s\n", sensor_dev->name);
+
+	if(!gpio_is_ready_dt(&data_ready_gpio))
+	{
+		printk("GPIO not ready\n");
+		return -1;
+	}
+	//configure data ready pin and interrupt
+	gpio_pin_configure_dt(&data_ready_gpio, GPIO_INPUT);//configure the pin as inpute (listen)
+	gpio_pin_interrupt_configure_dt(&data_ready_gpio, GPIO_INT_EDGE_RISING);//fire the interrupt only when its rising (not when its low or not when its high)
+	gpio_init_callback(&data_ready_cb, data_ready_isr, BIT(data_ready_gpio.pin));// this links the callback function we declared and the ISR and the pin number
+	gpio_add_callback(data_ready_gpio.port, &data_ready_cb); //add the callback to the GPIO device so it can be called when the interrupt is triggered
+
 //configure sensor attributes before requesting data
 	struct sensor_value attr_val;
 
@@ -116,6 +141,9 @@ int main(void)
 
 	while(1)
 	{
+		k_sem_take(&data_ready_sem, K_FOREVER);
+		
+
 		if (sensor_state == SENSOR_RUNNING)
 		{
 			sensor_chan = atomic_get(&sensor_mode);
@@ -124,11 +152,12 @@ int main(void)
 			if (err < 0)
 			{
 				printk("Cannot retrieve sensor data (%d)\n", err);
-				continue;
+				
 			}
-
-			for (size_t i = 0; i < (sensor_chan == SENSOR_CHAN_ALL ? 3 : 1); i++)
+			else
 			{
+				for (size_t i = 0; i < (sensor_chan == SENSOR_CHAN_ALL ? 3 : 1); i++)
+					{
 				err = sensor_channel_get(sensor_dev, sensor_chan + i + (sensor_mode == SENSOR_CHAN_ALL ? 1 : 0), &val[i]);
 				if (err < 0)
 				{
@@ -156,10 +185,14 @@ int main(void)
 				default:
 					break;
 			}
-
-			k_sleep(K_MSEC(1000));
 		}
-	}
+
+					}
+					
+	struct sensor_value ack_val;
+			ack_val.val1=0xAA;
+			sensor_attr_set(sensor_dev, SENSOR_CHAN_ALL, (enum sensor_attribute)HMSN07_ATTR_ACK, &ack_val);
+}
 
 	return 0;
 }

@@ -2,6 +2,9 @@
 	chosen {
 		zephyr,console = &cdc_acm_uart0;
 	};
+	zephyr,user {
+        gpios = <&gpio0 15 GPIO_ACTIVE_HIGH>;
+    };
 };
 
 &i2c0 {

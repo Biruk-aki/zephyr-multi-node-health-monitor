@@ -137,6 +137,11 @@ static int hmsn07_attr_set( const struct device *dev, enum sensor_channel chan, 
     {
         buf[0]= 0xB2;
     }
+    else if(attr == (enum sensor_attribute)HMSN07_ATTR_ACK)
+    {
+        buf[0]= 0xAA;
+        return config->bus_io->write(dev, buf, 1);
+    }
     else
     {
         return -ENOTSUP;

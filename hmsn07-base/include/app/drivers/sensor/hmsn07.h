@@ -12,7 +12,7 @@ enum hmsn07_custom_channels
 //for the HW sample rate and SW sample count
 enum hmsn07_custom_attr{
     HMSN07_ATTR_SW_SAMPLE_COUNT=SENSOR_ATTR_PRIV_START,
-    
+    HMSN07_ATTR_ACK,
 };
 
 #endif
